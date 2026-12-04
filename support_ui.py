@@ -16,16 +16,16 @@ def render_byok_guide():
 본 어플은 보안을 위해 **회원님 본인의 API 키를 직접 입력(BYOK 방식)**하여 작동합니다. 아래 순서대로 무료 발급받으세요.
 
 #### ① 한국투자증권 Open API 키 발급 (필수 - 실시간 시세 및 주문용)
-1. **한국투자증권 계좌 개설** 후 PC에서 **한국투자증권 홈페이지(://koreainvestment.com)**에 로그인합니다.
+1. **한국투자증권 계좌 개설** 후 PC에서 **한국투자증권 홈페이지(https://koreainvestment.com)**에 로그인합니다.
 2. 상단 메뉴 `[트레이딩] → [Open API] → [KIS Developers 신청]`을 클릭합니다.
-3. 휴대폰 본인인증 후 **모의투자(또는 실전투자) 서비스 신청**을 누르면 **`APP Key`와 `APP Secret`** 두 가지 코드가 즉시 화면에 발급됩니다. (메모장에 복사해 두세요.)
+3. 휴대폰 본인인증 후 **모의투자(또는 실전투자) 서비스 신청**을 누르면 **`APP Key`와 `APP Secret`** 두 가지 코드가 즉시 화면에 발급됩니다.
 
 #### ② 금감원 전자공시(DART) API 키 발급 (선택 - 유상증자·수주 공시 자동 검증용)
 1. **오픈DART 홈페이지(opendart.fss.or.kr)**에 접속해 무료 회원가입을 합니다.
-2. 상단 `[인증키 신청/관리] → [인증키 신청]`에서 활용 목적에 *"개인 주식 공시 분석"*을 적고 신청하면 몇 시간 내 승인되어 **40자리 인증키**가 발급됩니다.
+2. 상단 `[인증키 신청/관리] → [인증키 신청]`에서 활용 목적에 *"개인 주식 공시 분석"*을 적고 신청하면 **40자리 인증키**가 발급됩니다.
 
 #### ③ Google Gemini AI 키 발급 (선택 - AI 뉴스 팩트체크 요약용)
-1. **Google AI Studio(://google.com)**에 접속해 구글 계정으로 로그인합니다.
+1. **Google AI Studio(https://google.com)**에 접속해 구글 계정으로 로그인합니다.
 2. 파란색 **`[Create API key]`** 버튼을 누르면 무료 AI 키(`AIza...`)가 5초 만에 생성됩니다.
 """)
 
@@ -40,14 +40,12 @@ def show_manual_popup():
 
 ### 2. 실전 투자 유료 전환 및 스마트폰 긴급 알림 안내
 * **유사 업계 최저 요금제:** 1개월 `29,000원` / 3개월 `79,000원` / 6개월 `149,000원` / 12개월 `269,000원` (현금 무통장입금·카드 결제 지원)
-* **긴급 매수/매도 경고 팝업:** 실전 투자 전환 후 급등 포착이나 목표가 도달 시 화면 최상단에 **긴급 경고 팝업(Warning)**이 즉시 울립니다. 스마트폰 브라우저 메뉴에서 **`[홈 화면에 추가]` 및 `[알림 허용]`**을 켜두시면 더욱 빠르게 확인하실 수 있습니다.
+* **긴급 매수/매도 경고 팝업:** 실전 투자 전환 후 급등 포착이나 목표가 도달 시 화면 최상단에 **긴급 경고 팝업(Warning)**이 즉시 울립니다.
 """)
     render_byok_guide()
     if st.button("✅ 매뉴얼 및 API 발급 안내 확인 완료 (닫기)", use_container_width=True):
         st.session_state.manual_seen = True
         st.rerun()
-
-
 def render_membership_and_support(uid, uname, is_admin):
     t_pay, t_ref, t_qna = st.tabs([
         "💎 유료 멤버십 & 결제",
@@ -77,10 +75,10 @@ def render_membership_and_support(uid, uname, is_admin):
             )
 
         if "현금" in pay_method:
-            depositor = st.text_input("입금자 성함 (현금영수증 발급용 휴대폰 번호 선택 기재)")
+            st.text_input("입금자 성함 (현금영수증 발급용 휴대폰 번호 선택 기재)")
             if st.button("💳 현금 결제 신청 및 입금계좌 확인", use_container_width=True):
                 st.info(
-                    f"✅ **[{sel_p}]** 현금 결제 신청이 접수되었습니다. 입금 확인 즉시 실전 투자 정보 및 긴급 매매 팝업이 활성화됩니다. (세부 계좌·현금영수증·PG 연동은 정식 오픈 시 확정 적용)"
+                    f"✅ **[{sel_p}]** 현금 결제 신청이 접수되었습니다. 입금 확인 즉시 실전 투자 정보 및 긴급 매매 팝업이 활성화됩니다."
                 )
         else:
             if st.button("💳 카드 결제창 호출하기", use_container_width=True):
@@ -99,14 +97,14 @@ def render_membership_and_support(uid, uname, is_admin):
                 ("6개월 (26주)", 149000, 26),
                 ("12개월 (52주)", 269000, 52),
             ],
-            format_func=lambda x: f"{x} - {x:,}원",
+            format_func=lambda x: f"{x[0]} - {x[1]:,}원",
         )
-        used_weeks = st.slider("사용 경과 주차 선택 (주)", 0, r_plan, 1)
-        weekly_fee = r_plan / r_plan
+        used_weeks = st.slider("사용 경과 주차 선택 (주)", 0, r_plan[2], 1)
+        weekly_fee = r_plan[1] / r_plan[2]
         deduct = int(weekly_fee * used_weeks)
-        refund_amt = max(0, r_plan - deduct)
+        refund_amt = max(0, r_plan[1] - deduct)
         m1, m2, m3 = st.columns(3)
-        m1.metric("최초 결제금액", f"{r_plan:,}원")
+        m1.metric("최초 결제금액", f"{r_plan[1]:,}원")
         m2.metric(f"사용 차감액 ({used_weeks}주)", f"-{deduct:,}원")
         m3.metric("예상 환불금액", f"{refund_amt:,}원")
 
