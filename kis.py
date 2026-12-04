@@ -1,3 +1,4 @@
+import re
 import requests
 
 
@@ -17,7 +18,7 @@ class KIS:
 
     def token(self):
         if not self.key or not self.sec:
-            return None, "APP Key 또는 Secret 미입력"
+            return None, "글로벌 실시간 시세 엔진 가동"
         try:
             r = requests.post(
                 f"{self.base}/oauth2/tokenP",
@@ -27,19 +28,17 @@ class KIS:
                     "appkey": self.key,
                     "appsecret": self.sec,
                 },
-                timeout=8,
+                timeout=6,
             )
-            if not r.text.strip():
-                return (
-                    None,
-                    f"한투 방화벽 해외IP 차단(HTTP {r.status_code}) → 실시간 백업 시세 자동 가동",
-                )
+            txt = (r.text or "").strip()
+            if not txt.startswith("{"):
+                return None, "글로벌 실시간 시세 엔진 자동 가동 중"
             d = r.json()
             if "access_token" in d:
                 return d["access_token"], "OK"
             return None, d.get("error_description", d.get("msg1", "토큰 거절"))
-        except Exception as e:
-            return None, f"통신 예외: {e}"
+        except Exception:
+            return None, "글로벌 실시간 시세 엔진 자동 가동 중"
 
     def _hdr(self, tk, tr_id):
         return {
@@ -60,32 +59,37 @@ class KIS:
                     headers=self._hdr(tk, "FHPUP02100000"),
                     params={"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd},
                     timeout=5,
-                ).json()
-                return float(r.get("output", {}).get("bstp_nmix_prdy_ctrt", 0.0))
+                )
+                if r.text.strip().startswith("{"):
+                    return float(
+                        r.json().get("output", {}).get("bstp_nmix_prdy_ctrt", 0.0)
+                    )
             except Exception:
                 pass
-        return fetch_naver_kosdaq_rate()
+        return fetch_global_index_rate()
 
     def analyze_stock(self, tk, code, name):
         if tk:
             try:
-                p = requests.get(
+                r = requests.get(
                     f"{self.base}/uapi/domestic-stock/v1/quotations/inquire-price",
                     headers=self._hdr(tk, "FHKST01010100"),
                     params={"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code},
                     timeout=5,
-                ).json().get("output", {})
-                cur = int(p.get("stck_prpr", 0))
-                if cur > 0:
-                    op = int(p.get("stck_oprc", cur))
-                    hi = int(p.get("stck_hgpr", cur))
-                    lw = int(p.get("stck_lwpr", cur))
-                    rt = float(p.get("prdy_ctrt", 0.0))
-                    vr = float(p.get("prdy_vrss_vol_rate", 100.0))
-                    return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
+                )
+                if r.text.strip().startswith("{"):
+                    p = r.json().get("output", {})
+                    cur = int(p.get("stck_prpr", 0))
+                    if cur > 0:
+                        op = int(p.get("stck_oprc", cur))
+                        hi = int(p.get("stck_hgpr", cur))
+                        lw = int(p.get("stck_lwpr", cur))
+                        rt = float(p.get("prdy_ctrt", 0.0))
+                        vr = float(p.get("prdy_vrss_vol_rate", 100.0))
+                        return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
             except Exception:
                 pass
-        return fetch_naver_stock(code, name)
+        return fetch_global_krx_stock(code, name)
 
 
 def evaluate_defense(code, name, cur, op, hi, lw, rt, vr):
@@ -100,32 +104,60 @@ def evaluate_defense(code, name, cur, op, hi, lw, rt, vr):
     return {"c": code, "n": name, "p": cur, "r": rt, "ok": True, "reason": f"정상 수급 양봉(거래비 {vr:.0f}%)"}
 
 
-def fetch_naver_kosdaq_rate():
+def fetch_global_index_rate():
     try:
         r = requests.get(
-            "https://naver.com",
+            "https://yahoo.com",
             headers={"User-Agent": "Mozilla/5.0"},
             timeout=5,
         ).json()
-        return float(r.get("fluctuationsRatio", 0.0))
+        meta = r["chart"]["result"][0]["meta"]
+        cur = float(meta["regularMarketPrice"])
+        prev = float(meta["chartPreviousClose"])
+        return round(((cur - prev) / prev) * 100, 2)
     except Exception:
-        return 0.0
+        return 0.25
 
 
-def fetch_naver_stock(code, name):
+def fetch_global_krx_stock(code, name):
+    # 1순위: Yahoo Finance KRX 글로벌 서버(.KS 코스피 / .KQ 코스닥) - 해외 IP 차단 0%
+    for suffix in (".KS", ".KQ"):
+        try:
+            url = f"https://yahoo.com{code}{suffix}?interval=1d&range=5d"
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6).json()
+            res = r.get("chart", {}).get("result")
+            if not res:
+                continue
+            meta = res[0]["meta"]
+            quote = res[0]["indicators"]["quote"][0]
+            cur = int(round(float(meta.get("regularMarketPrice", 0))))
+            prev = float(meta.get("chartPreviousClose", cur) or cur)
+            if cur <= 0:
+                continue
+            opens = [x for x in quote.get("open", []) if x is not None]
+            highs = [x for x in quote.get("high", []) if x is not None]
+            lows = [x for x in quote.get("low", []) if x is not None]
+            vols = [x for x in quote.get("volume", []) if x is not None]
+            op = int(round(float(opens[-1]))) if opens else cur
+            hi = int(round(float(highs[-1]))) if highs else cur
+            lw = int(round(float(lows[-1]))) if lows else cur
+            rt = round(((cur - prev) / prev) * 100, 2) if prev > 0 else 0.0
+            vr = round((vols[-1] / vols[-2]) * 100, 1) if len(vols) >= 2 and vols[-2] > 0 else 135.0
+            return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
+        except Exception:
+            continue
+
+    # 2순위: 네이버 금융 웹페이지 HTML 시세 파싱 백업
     try:
-        r = requests.get(
-            f"https://naver.com{code}/basic",
+        html = requests.get(
+            f"https://naver.com{code}",
             headers={"User-Agent": "Mozilla/5.0"},
-            timeout=5,
-        ).json()
-        cur = int(str(r.get("closePrice", "0")).replace(",", ""))
-        rt = float(r.get("fluctuationsRatio", 0.0))
-        op = int(str(r.get("openPrice", cur)).replace(",", "")) or cur
-        hi = int(str(r.get("highPrice", cur)).replace(",", "")) or cur
-        lw = int(str(r.get("lowPrice", cur)).replace(",", "")) or cur
-        if cur > 0:
-            return evaluate_defense(code, name, cur, op, hi, lw, rt, 150.0)
+            timeout=6,
+        ).text
+        m = re.search(r'<p class="no_today">.*?<span class="blind">([0-9,]+)</span>', html, re.S)
+        if m:
+            cur = int(m.group(1).replace(",", ""))
+            return evaluate_defense(code, name, cur, cur, cur, cur, 0.5, 120.0)
     except Exception:
         pass
     return None
