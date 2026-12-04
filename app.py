@@ -82,11 +82,14 @@ with st.sidebar:
     if st.session_state.get("tk"):
         st.success("🟢 한투 API 실시간 연결됨")
     else:
-        st.warning(f"🔴 한투 미연결: {st.session_state.get('tk_err', '토큰 확인 필요')}")
-        if st.button("🔄 한투 토큰 즉시 재발급", use_container_width=True):
+        st.info("🌐 실시간 백업 시세 엔진 대기 중")
+        if st.button("🔄 한투 토큰 연결 재시도", use_container_width=True):
             tk, tk_err = KIS(st.session_state.k, st.session_state.s, st.session_state.m).token()
             st.session_state.tk, st.session_state.tk_err = tk, tk_err
-            st.rerun()
+            if not tk:
+                st.warning(tk_err)
+            else:
+                st.rerun()
     if st.button("📘 사용 매뉴얼 & API 발급 가이드", use_container_width=True):
         show_manual_popup()
     sim_mode = st.selectbox("🔍 유료화 전환 미리보기", ["관리자 단독 모드", "2주 무료 체험 중", "2주 종료 → 유료 안내"]) if is_admin else "실제 등급"
@@ -137,15 +140,13 @@ with t1:
     b_real, b_virt = st.columns(2)
     with b_real:
         if st.button("🔍 실시간 AI 추천주 스캔", use_container_width=True):
-            if not st.session_state.get("tk"):
-                st.error(f"한투 토큰 미연결 사유: {st.session_state.get('tk_err', '사이드바에서 토큰 재발급 버튼을 눌러주세요.')}")
-            else:
-                api = KIS(st.session_state.k, st.session_state.s, st.session_state.m)
-                st.session_state.kosdaq_rate = api.market_index(st.session_state.tk, "1001")
-                watch = [("042700", "한미반도체"), ("298040", "효성중공업"), ("035720", "카카오"), ("012450", "한화에어로스페이스")]
-                st.session_state.scan = [d for c, n in watch if (d := api.analyze_stock(st.session_state.tk, c, n))]
-                st.toast("⚡ [긴급 매수 타이밍 스캔 완료]", icon="⚡")
-                st.rerun()
+            api = KIS(st.session_state.k, st.session_state.s, st.session_state.m)
+            tk = st.session_state.get("tk")
+            st.session_state.kosdaq_rate = api.market_index(tk, "1001")
+            watch = [("042700", "한미반도체"), ("298040", "효성중공업"), ("035720", "카카오"), ("012450", "한화에어로스페이스")]
+            st.session_state.scan = [d for c, n in watch if (d := api.analyze_stock(tk, c, n))]
+            st.toast("⚡ [실시간 종목 스캔 완료] 현재가 및 방어 검증이 반영되었습니다!", icon="⚡")
+            st.rerun()
     with b_virt:
         if st.button("🧪 가상 시세·설거지 판별 테스트", use_container_width=True):
             st.session_state.kosdaq_rate = 0.65
