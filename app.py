@@ -82,7 +82,7 @@ with st.sidebar:
     if st.session_state.get("tk"):
         st.success("🟢 한투 API 실시간 연결됨")
     else:
-        st.info("🌐 실시간 백업 시세 엔진 대기 중")
+        st.info("🌐 글로벌 KRX 실시간 시세 가동 중")
         if st.button("🔄 한투 토큰 연결 재시도", use_container_width=True):
             tk, tk_err = KIS(st.session_state.k, st.session_state.s, st.session_state.m).token()
             st.session_state.tk, st.session_state.tk_err = tk, tk_err
@@ -174,7 +174,8 @@ with t1:
 with t2:
     scan_list = st.session_state.get("scan", [])
     if scan_list:
-        target = next(s for s in scan_list if s["n"] == st.selectbox("분석할 종목 선택", [s["n"] for s in scan_list]))
+        sel_n = st.selectbox("분석할 종목 선택", [s["n"] for s in scan_list], key="dart_sel")
+        target = next(s for s in scan_list if s["n"] == sel_n)
         if st.button("🤖 DART 공시 대조 + AI 정밀 분석 실행", use_container_width=True):
             hd, gr, pr, sm, _ = analyze_news_fact(target["n"], target["c"], st.session_state.get("dk", ""), st.session_state.get("gk", ""))
             db.save_fact(target["c"], target["n"], hd, gr, pr, sm)
