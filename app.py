@@ -35,12 +35,12 @@ if not st.session_state.auth_ok:
             else:
                 uname, m_flag, sk, ss, dk, gk, plan, c_at, rot_preview = cfg
                 stage, left = db.get_stage_info(plan, c_at)
-                tk, _ = KIS(sk, ss, bool(m_flag)).token()
+                tk, tk_err = KIS(sk, ss, bool(m_flag)).token()
                 st.session_state.update({
                     "auth_ok": True, "uid": lid, "upw": lpw, "uname": uname,
                     "k": sk, "s": ss, "m": bool(m_flag), "dk": dk or "",
-                    "gk": gk or "", "tk": tk, "real_stage": stage,
-                    "days_left": left, "rot_preview": rot_preview,
+                    "gk": gk or "", "tk": tk, "tk_err": tk_err,
+                    "real_stage": stage, "days_left": left, "rot_preview": rot_preview,
                 })
                 st.rerun()
     with t_r:
@@ -79,6 +79,14 @@ is_admin = real_stage == "ADMIN"
 with st.sidebar:
     st.header(f"👤 {st.session_state.get('uname', '회원')}님")
     st.caption(f"🔐 동적 암호문 갱신: `{st.session_state.get('rot_preview', '')}`")
+    if st.session_state.get("tk"):
+        st.success("🟢 한투 API 실시간 연결됨")
+    else:
+        st.warning(f"🔴 한투 미연결: {st.session_state.get('tk_err', '토큰 확인 필요')}")
+        if st.button("🔄 한투 토큰 즉시 재발급", use_container_width=True):
+            tk, tk_err = KIS(st.session_state.k, st.session_state.s, st.session_state.m).token()
+            st.session_state.tk, st.session_state.tk_err = tk, tk_err
+            st.rerun()
     if st.button("📘 사용 매뉴얼 & API 발급 가이드", use_container_width=True):
         show_manual_popup()
     sim_mode = st.selectbox("🔍 유료화 전환 미리보기", ["관리자 단독 모드", "2주 무료 체험 중", "2주 종료 → 유료 안내"]) if is_admin else "실제 등급"
@@ -130,7 +138,7 @@ with t1:
     with b_real:
         if st.button("🔍 실시간 AI 추천주 스캔", use_container_width=True):
             if not st.session_state.get("tk"):
-                st.error("한투 토큰 미연결 (우측 가상 시세 테스트 이용)")
+                st.error(f"한투 토큰 미연결 사유: {st.session_state.get('tk_err', '사이드바에서 토큰 재발급 버튼을 눌러주세요.')}")
             else:
                 api = KIS(st.session_state.k, st.session_state.s, st.session_state.m)
                 st.session_state.kosdaq_rate = api.market_index(st.session_state.tk, "1001")
