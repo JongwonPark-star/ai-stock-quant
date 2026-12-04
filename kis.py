@@ -1,120 +1,141 @@
-import random
 import requests
 
 
 class KIS:
-
-    def __init__(self, key, secret, mock=True):
-        self.url = (
+    def __init__(self, key, sec, mock=True):
+        self.key = (key or "").strip()
+        self.sec = (sec or "").strip()
+        self.base = (
             "https://koreainvestment.com"
             if mock
             else "https://koreainvestment.com"
         )
-        self.key = key.strip()
-        self.secret = secret.strip()
+        self.ua = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Content-Type": "application/json; charset=utf-8",
+        }
 
     def token(self):
+        if not self.key or not self.sec:
+            return None, "APP Key 또는 Secret 미입력"
         try:
             r = requests.post(
-                f"{self.url}/oauth2/tokenP",
+                f"{self.base}/oauth2/tokenP",
+                headers=self.ua,
                 json={
                     "grant_type": "client_credentials",
                     "appkey": self.key,
-                    "appsecret": self.secret,
+                    "appsecret": self.sec,
                 },
-                timeout=5,
+                timeout=8,
             )
-            data = r.json()
-            if r.status_code == 200 and "access_token" in data:
-                return data["access_token"], "연결 성공"
-            return None, f"서버 응답({r.status_code}): {data}"
+            if not r.text.strip():
+                return (
+                    None,
+                    f"한투 방화벽 해외IP 차단(HTTP {r.status_code}) → 실시간 백업 시세 자동 가동",
+                )
+            d = r.json()
+            if "access_token" in d:
+                return d["access_token"], "OK"
+            return None, d.get("error_description", d.get("msg1", "토큰 거절"))
         except Exception as e:
-            return None, f"통신 오류: {e}"
+            return None, f"통신 예외: {e}"
 
-    def market_index(self, tk, idx_code="1001"):
-        h = {
+    def _hdr(self, tk, tr_id):
+        return {
+            "User-Agent": self.ua["User-Agent"],
+            "content-type": "application/json; charset=utf-8",
             "authorization": f"Bearer {tk}",
             "appkey": self.key,
-            "appsecret": self.secret,
-            "tr_id": "FHPUP02100000",
+            "appsecret": self.sec,
+            "tr_id": tr_id,
+            "custtype": "P",
         }
-        p = {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": idx_code}
-        out = (
-            requests.get(
-                f"{self.url}/uapi/domestic-stock/v1/quotations/inquire-index-price",
-                headers=h,
-                params=p,
-                timeout=5,
-            )
-            .json()
-            .get("output", {})
-        )
-        return float(out.get("bstp_nmix_prdy_ctrt", 0.0)) if out else 0.0
+
+    def market_index(self, tk, iscd="1001"):
+        if tk:
+            try:
+                r = requests.get(
+                    f"{self.base}/uapi/domestic-stock/v1/quotations/inquire-index-price",
+                    headers=self._hdr(tk, "FHPUP02100000"),
+                    params={"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd},
+                    timeout=5,
+                ).json()
+                return float(r.get("output", {}).get("bstp_nmix_prdy_ctrt", 0.0))
+            except Exception:
+                pass
+        return fetch_naver_kosdaq_rate()
 
     def analyze_stock(self, tk, code, name):
-        h = {
-            "authorization": f"Bearer {tk}",
-            "appkey": self.key,
-            "appsecret": self.secret,
-            "tr_id": "FHKST01010100",
-        }
-        p = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code}
-        out = (
-            requests.get(
-                f"{self.url}/uapi/domestic-stock/v1/quotations/inquire-price",
-                headers=h,
-                params=p,
-                timeout=5,
-            )
-            .json()
-            .get("output", {})
-        )
-        if not out:
-            return None
-        cur, op, hi, lo = (
-            int(out.get("stck_prpr", 0)),
-            int(out.get("stck_oprc", 0)),
-            int(out.get("stck_hgpr", 0)),
-            int(out.get("stck_lwpr", 0)),
-        )
-        rate, vol = float(out.get("prdy_ctrt", 0.0)), float(
-            out.get("prdy_vrss_vol_rate", 0.0)
-        )
-        return evaluate_defense(code, name, cur, op, hi, lo, rate, vol)
+        if tk:
+            try:
+                p = requests.get(
+                    f"{self.base}/uapi/domestic-stock/v1/quotations/inquire-price",
+                    headers=self._hdr(tk, "FHKST01010100"),
+                    params={"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code},
+                    timeout=5,
+                ).json().get("output", {})
+                cur = int(p.get("stck_prpr", 0))
+                if cur > 0:
+                    op = int(p.get("stck_oprc", cur))
+                    hi = int(p.get("stck_hgpr", cur))
+                    lw = int(p.get("stck_lwpr", cur))
+                    rt = float(p.get("prdy_ctrt", 0.0))
+                    vr = float(p.get("prdy_vrss_vol_rate", 100.0))
+                    return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
+            except Exception:
+                pass
+        return fetch_naver_stock(code, name)
 
 
-def evaluate_defense(code, name, cur, op, hi, lo, rate, vol):
-    total_range = max(hi - lo, 1)
-    upper_wick_ratio = (hi - cur) / total_range
-    mid_line = (op + hi) / 2
-    is_wash_trading = (upper_wick_ratio >= 0.40) or (cur < op)
-    is_support = (cur >= mid_line) and (vol >= 150) and (not is_wash_trading)
-    reason = "정상 눌림목(중심선 지지)"
-    if is_wash_trading:
-        reason = f"설거지 주의(윗꼬리 {upper_wick_ratio*100:.0f}%/음봉)"
-    elif cur < mid_line:
-        reason = "중심선(50%) 이탈"
-    elif vol < 150:
-        reason = f"거래량 부족({vol:.0f}%)"
-    return {
-        "c": code,
-        "n": name,
-        "p": cur,
-        "o": op,
-        "h": hi,
-        "l": lo,
-        "r": rate,
-        "v": vol,
-        "ok": is_support,
-        "reason": reason,
-    }
+def evaluate_defense(code, name, cur, op, hi, lw, rt, vr):
+    span = max(hi - lw, 1)
+    wick_ratio = (hi - max(cur, op)) / span
+    if wick_ratio > 0.45:
+        return {"c": code, "n": name, "p": cur, "r": rt, "ok": False, "reason": f"윗꼬리 설거지 경고({wick_ratio*100:.0f}%)"}
+    if rt > 18.0:
+        return {"c": code, "n": name, "p": cur, "r": rt, "ok": False, "reason": f"단기 과열 추격금지({rt:+.1f}%)"}
+    if cur < op:
+        return {"c": code, "n": name, "p": cur, "r": rt, "ok": False, "reason": "시가 이탈 음봉 하락세"}
+    return {"c": code, "n": name, "p": cur, "r": rt, "ok": True, "reason": f"정상 수급 양봉(거래비 {vr:.0f}%)"}
+
+
+def fetch_naver_kosdaq_rate():
+    try:
+        r = requests.get(
+            "https://naver.com",
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=5,
+        ).json()
+        return float(r.get("fluctuationsRatio", 0.0))
+    except Exception:
+        return 0.0
+
+
+def fetch_naver_stock(code, name):
+    try:
+        r = requests.get(
+            f"https://naver.com{code}/basic",
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=5,
+        ).json()
+        cur = int(str(r.get("closePrice", "0")).replace(",", ""))
+        rt = float(r.get("fluctuationsRatio", 0.0))
+        op = int(str(r.get("openPrice", cur)).replace(",", "")) or cur
+        hi = int(str(r.get("highPrice", cur)).replace(",", "")) or cur
+        lw = int(str(r.get("lowPrice", cur)).replace(",", "")) or cur
+        if cur > 0:
+            return evaluate_defense(code, name, cur, op, hi, lw, rt, 150.0)
+    except Exception:
+        pass
+    return None
 
 
 def get_virtual_market():
     samples = [
-        ("042700", "한미반도체", 24800, 23500, 25200, 23400, 5.53, 285),
-        ("298040", "효성중공업", 18100, 17800, 19800, 17600, 1.68, 340),
-        ("035720", "카카오", 39200, 38000, 39600, 37900, 3.15, 195),
-        ("012450", "한화에어로스페이스", 41000, 42500, 43500, 40800, -3.52, 410),
+        ("042700", "한미반도체", 118500, 113000, 119200, 112500, 4.86, 240.0),
+        ("298040", "효성중공업", 412000, 405000, 448000, 402000, 1.72, 310.0),
+        ("035720", "카카오", 38400, 39100, 39300, 38200, -1.79, 95.0),
+        ("012450", "한화에어로스페이스", 365000, 352000, 367000, 350000, 3.69, 185.0),
     ]
     return [evaluate_defense(*s) for s in samples]
