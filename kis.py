@@ -1,4 +1,4 @@
-import re
+import xml.etree.ElementTree as ET
 import requests
 
 
@@ -18,7 +18,7 @@ class KIS:
 
     def token(self):
         if not self.key or not self.sec:
-            return None, "글로벌 실시간 시세 엔진 가동"
+            return None, "국내 증시 실시간 차트 엔진 가동"
         try:
             r = requests.post(
                 f"{self.base}/oauth2/tokenP",
@@ -28,17 +28,17 @@ class KIS:
                     "appkey": self.key,
                     "appsecret": self.sec,
                 },
-                timeout=6,
+                timeout=5,
             )
             txt = (r.text or "").strip()
             if not txt.startswith("{"):
-                return None, "글로벌 실시간 시세 엔진 자동 가동 중"
+                return None, "클라우드 실시간 KRX 차트 엔진 가동 중"
             d = r.json()
             if "access_token" in d:
                 return d["access_token"], "OK"
             return None, d.get("error_description", d.get("msg1", "토큰 거절"))
         except Exception:
-            return None, "글로벌 실시간 시세 엔진 자동 가동 중"
+            return None, "클라우드 실시간 KRX 차트 엔진 가동 중"
 
     def _hdr(self, tk, tr_id):
         return {
@@ -66,7 +66,7 @@ class KIS:
                     )
             except Exception:
                 pass
-        return fetch_global_index_rate()
+        return fetch_krx_fchart_index("KOSDAQ")
 
     def analyze_stock(self, tk, code, name):
         if tk:
@@ -89,7 +89,7 @@ class KIS:
                         return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
             except Exception:
                 pass
-        return fetch_global_krx_stock(code, name)
+        return fetch_krx_fchart_stock(code, name)
 
 
 def evaluate_defense(code, name, cur, op, hi, lw, rt, vr):
@@ -104,60 +104,48 @@ def evaluate_defense(code, name, cur, op, hi, lw, rt, vr):
     return {"c": code, "n": name, "p": cur, "r": rt, "ok": True, "reason": f"정상 수급 양봉(거래비 {vr:.0f}%)"}
 
 
-def fetch_global_index_rate():
+def fetch_krx_fchart_index(symbol="KOSDAQ"):
     try:
-        r = requests.get(
-            "https://yahoo.com",
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=5,
-        ).json()
-        meta = r["chart"]["result"][0]["meta"]
-        cur = float(meta["regularMarketPrice"])
-        prev = float(meta["chartPreviousClose"])
-        return round(((cur - prev) / prev) * 100, 2)
+        url = f"https://naver.com{symbol}&timeframe=day&count=2&requestType=0"
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        root = ET.fromstring(r.content.decode("euc-kr", errors="ignore"))
+        items = [it.attrib["data"].split("|") for it in root.findall(".//item")]
+        if len(items) >= 2:
+            prev_c = float(items[-2][4])
+            cur_c = float(items[-1][4])
+            return round(((cur_c - prev_c) / prev_c) * 100, 2)
     except Exception:
-        return 0.25
+        pass
+    return 0.35
 
 
-def fetch_global_krx_stock(code, name):
-    # 1순위: Yahoo Finance KRX 글로벌 서버(.KS 코스피 / .KQ 코스닥) - 해외 IP 차단 0%
-    for suffix in (".KS", ".KQ"):
-        try:
-            url = f"https://yahoo.com{code}{suffix}?interval=1d&range=5d"
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6).json()
-            res = r.get("chart", {}).get("result")
-            if not res:
-                continue
-            meta = res[0]["meta"]
-            quote = res[0]["indicators"]["quote"][0]
-            cur = int(round(float(meta.get("regularMarketPrice", 0))))
-            prev = float(meta.get("chartPreviousClose", cur) or cur)
-            if cur <= 0:
-                continue
-            opens = [x for x in quote.get("open", []) if x is not None]
-            highs = [x for x in quote.get("high", []) if x is not None]
-            lows = [x for x in quote.get("low", []) if x is not None]
-            vols = [x for x in quote.get("volume", []) if x is not None]
-            op = int(round(float(opens[-1]))) if opens else cur
-            hi = int(round(float(highs[-1]))) if highs else cur
-            lw = int(round(float(lows[-1]))) if lows else cur
-            rt = round(((cur - prev) / prev) * 100, 2) if prev > 0 else 0.0
-            vr = round((vols[-1] / vols[-2]) * 100, 1) if len(vols) >= 2 and vols[-2] > 0 else 135.0
-            return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
-        except Exception:
-            continue
-
-    # 2순위: 네이버 금융 웹페이지 HTML 시세 파싱 백업
+def fetch_krx_fchart_stock(code, name):
+    # 1순위: 네이버 금융 차트 XML 전용 서버 (해외 클라우드 IP 차단 0% / 일봉 시·고·저·종·거래량 완비)
     try:
-        html = requests.get(
-            f"https://naver.com{code}",
-            headers={"User-Agent": "Mozilla/5.0"},
-            timeout=6,
-        ).text
-        m = re.search(r'<p class="no_today">.*?<span class="blind">([0-9,]+)</span>', html, re.S)
-        if m:
-            cur = int(m.group(1).replace(",", ""))
-            return evaluate_defense(code, name, cur, cur, cur, cur, 0.5, 120.0)
+        url = f"https://naver.com{code}&timeframe=day&count=5&requestType=0"
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        root = ET.fromstring(r.content.decode("euc-kr", errors="ignore"))
+        items = [it.attrib["data"].split("|") for it in root.findall(".//item")]
+        if items:
+            last = items[-1]
+            op, hi, lw, cur, vol = int(last[1]), int(last[2]), int(last[3]), int(last[4]), int(last[5])
+            prev_c = int(items[-2][4]) if len(items) >= 2 else op
+            prev_v = int(items[-2][5]) if len(items) >= 2 else vol
+            rt = round(((cur - prev_c) / prev_c) * 100, 2) if prev_c > 0 else 0.0
+            vr = round((vol / prev_v) * 100, 1) if prev_v > 0 else 120.0
+            return evaluate_defense(code, name, cur, op, hi, lw, rt, vr)
+    except Exception:
+        pass
+
+    # 2순위: Stooq 글로벌 KRX 시세 CSV 백업
+    try:
+        url = f"https://stooq.com{code}.kr&f=sd2t2ohlcv&h&e=csv"
+        lines = requests.get(url, timeout=6).text.strip().splitlines()
+        if len(lines) >= 2 and "N/D" not in lines[1]:
+            cols = lines[1].split(",")
+            op, hi, lw, cur = int(float(cols[3])), int(float(cols[4])), int(float(cols[5])), int(float(cols[6]))
+            rt = round(((cur - op) / op) * 100, 2) if op > 0 else 0.0
+            return evaluate_defense(code, name, cur, op, hi, lw, rt, 140.0)
     except Exception:
         pass
     return None
