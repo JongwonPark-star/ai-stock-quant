@@ -8,14 +8,14 @@ import streamlit as st
 from trade_ui import render_history_tab, render_portfolio_tab
 
 # ==============================================================================
-# 🔑 [개인 API 키 설정 구역] 아래 따옴표("") 안에 본인의 키를 직접 입력하세요.
+# 🔑 Streamlit Cloud [Settings -> Secrets] 금고에서 개인 API 키를 안전하게 불러옵니다.
 # ==============================================================================
-KIS_APP_KEY = "여기에_한투_APP_KEY_입력"
-KIS_APP_SECRET = "여기에_한투_APP_SECRET_입력"
-KIS_CANO = ""          # 실전투자 사용 시 한투 계좌번호 앞 8자리 입력 (예: "12345678")
-KIS_ACNT_PRDT = "01"   # 계좌상품코드 (일반 종합위탁계좌는 "01")
-OPENDART_API_KEY = "여기에_OPENDART_API_KEY_입력"
-GEMINI_API_KEY = "여기에_GEMINI_API_KEY_입력"
+KIS_APP_KEY = st.secrets.get("KIS_APP_KEY", "")
+KIS_APP_SECRET = st.secrets.get("KIS_APP_SECRET", "")
+KIS_CANO = st.secrets.get("KIS_CANO", "")
+KIS_ACNT_PRDT = st.secrets.get("KIS_ACNT_PRDT", "01")
+OPENDART_API_KEY = st.secrets.get("OPENDART_API_KEY", "")
+GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY", "")
 # ==============================================================================
 
 st.set_page_config(page_title="AI 방어형 자동매매 퀀트", page_icon="📈", layout="wide")
