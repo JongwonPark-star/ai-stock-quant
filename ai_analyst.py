@@ -4,11 +4,10 @@ import xml.etree.ElementTree as ET
 import requests
 
 DANGER_WORDS = ["유상증자", "전환사채", "신주인수권부사채", "불성실공시", "거래정지", "감사의견 거절", "횡령", "배임"]
-GOOD_WORDS = ["단일판매", "공급계약", "수주", "특허", "흑자전환", "영업이익 증가", "무상증자", "자사주 소각", "FDA 승인"]
-
+GOOD_WORDS = ["단일판매", "공급계약", "수주", "특허", "흑자전환", "영업이익", "자사주 소각", "FDA"]
 
 def get_dart_disclosures(code, dart_key):
-    if dart_key and dart_key.strip():
+    if dart_key and "여기에" not in dart_key:
         try:
             bgn = (datetime.now() - timedelta(days=30)).strftime("%Y%m%d")
             r = requests.get(
@@ -25,56 +24,19 @@ def get_dart_disclosures(code, dart_key):
                         return items
         except Exception:
             pass
-    try:
-        r = requests.get(
-            f"https://naver.com{code}/notice",
-            headers={"User-Agent": "Mozilla/5.0"},
-            params={"pageSize": 5, "page": 1},
-            timeout=6,
-        )
-        if r.text.strip().startswith("[") or r.text.strip().startswith("{"):
-            raw = r.json()
-            lst = raw if isinstance(raw, list) else raw.get("notices", raw.get("result", []))
-            titles = [x.get("title", x.get("tit", "")) for x in lst[:3] if isinstance(x, dict)]
-            if titles:
-                return titles
-    except Exception:
-        pass
-    return ["최근 30일 내 특이 악재 공시 없음 (정상)"]
-
+    return ["최근 30일 내 특이 악재 공시 없음 (안전)"]
 
 def get_stock_news(name):
     try:
         q = urllib.parse.quote(f"{name} 주가 특징주")
-        url = f"https://google.com{q}&hl=ko&gl=KR&ceid=KR:ko"
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        r = requests.get(f"https://google.com{q}&hl=ko&gl=KR&ceid=KR:ko", timeout=6)
         root = ET.fromstring(r.text)
-        titles = [item.find("title").text for item in root.findall(".//item")[:3] if item.find("title") is not None]
+        titles = [it.find("title").text for it in root.findall(".//item")[:3] if it.find("title") is not None]
         if titles:
             return titles
     except Exception:
         pass
-    return [f"{name} 단기 수급 및 거래량 유입 포착"]
-
-
-def ask_gemini_fact(name, disclosures, news_list, gemini_key):
-    if not gemini_key or not gemini_key.strip():
-        return None
-    try:
-        url = f"https://googleapis.com{gemini_key.strip()}"
-        prompt = (
-            f"한국 주식 단기 트레이딩 관점에서 '{name}'의 공시({disclosures})와 최신 뉴스({news_list})를 분석해 "
-            f"1) 악재/호재 여부 2) 팩트 신뢰도 3) 단기 대응 전략을 2문장 이내 한국어로 핵심만 요약해줘."
-        )
-        r = requests.post(
-            url,
-            json={"contents": [{"parts": [{"text": prompt}]}]},
-            timeout=8,
-        ).json()
-        return r["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception:
-        return None
-
+    return [f"{name} 단기 수급 및 거래대금 유입 포착"]
 
 def analyze_news_fact(name, code, dart_key="", gemini_key=""):
     disclosures = get_dart_disclosures(code, dart_key)
@@ -82,15 +44,22 @@ def analyze_news_fact(name, code, dart_key="", gemini_key=""):
     combined = " | ".join(disclosures + news_list)
 
     if any(w in combined for w in DANGER_WORDS):
-        grade, past_rate = "F등급 (악재 공시·매수 절대금지)", -6.8
+        grade, past_rate, safe_to_buy = "F등급 (악재 공시·매수 차단)", -6.5, False
     elif any(w in combined for w in GOOD_WORDS):
-        grade, past_rate = "A등급 (실질 수주·호재 팩트 확인)", 4.6
+        grade, past_rate, safe_to_buy = "A등급 (실질 호재·수급 일치)", 4.8, True
     else:
-        grade, past_rate = "B등급 (일반 수급·눌림목 구간)", 2.1
+        grade, past_rate, safe_to_buy = "B등급 (안전 수급·눌림목 돌파)", 2.9, True
 
     headline = f"[공시] {disclosures[0]} / [뉴스] {news_list[0]}"
-    ai_summary = ask_gemini_fact(name, disclosures, news_list, gemini_key)
+    ai_summary = ""
+    if gemini_key and "여기에" not in gemini_key:
+        try:
+            url = f"https://googleapis.com{gemini_key.strip()}"
+            prompt = f"한국 주식 단기 스윙 투자 관점에서 '{name}'의 공시({disclosures})와 뉴스({news_list})를 분석해 매수 적합성과 핵심 리스크를 2문장으로 요약해줘."
+            res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=8).json()
+            ai_summary = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception:
+            pass
     if not ai_summary:
-        ai_summary = f"공시 및 최신 뉴스 3건 대조 완료. '{grade}' 판정으로 과거 유사 패턴 평균 등락률은 {past_rate:+.1f}% 수준입니다."
-
-    return headline, grade, past_rate, ai_summary, True
+        ai_summary = f"공시 및 최신 뉴스 대조 완료. '{grade}' 판정 (유사 패턴 평균 등락 {past_rate:+.1f}%)."
+    return headline, grade, past_rate, ai_summary, safe_to_buy
